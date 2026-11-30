@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+data/*.sqlite3*
+screenshots/
+tmp/
+.env
+.env.*
+!.env.example
+*.log
+
+# Local proposal contains personal contact information.
+期末專題企畫書_賴岳彤_黃柏豪.pdf
