@@ -6,7 +6,7 @@
 
 環境：Python 3.10 以上，建議 Python 3.11；Pygame 2.6.1。Windows 使用內建微軟正黑體顯示繁體中文。其他系統請安裝 Noto Sans CJK TC 或 PingFang TC。
 
-**這台電腦的依賴已可使用。直接雙擊 `start_game.bat` 即可開啟遊戲。**
+**如電腦的依賴已可使用。直接雙擊 `start_game.bat` 即可開啟遊戲。**
 
 如果換到其他電腦，先雙擊 `install_dependencies.bat`，再雙擊 `start_game.bat`。也可以在專案資料夾執行：
 
