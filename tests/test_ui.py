@@ -5,6 +5,7 @@ os.environ["SDL_AUDIODRIVER"]="dummy"
 os.environ["PYGAME_HIDE_SUPPORT_PROMPT"]="1"
 import time
 import unittest
+from unittest.mock import patch
 import pygame
 from game.ui import App
 from game.network import NetworkClient
@@ -107,6 +108,59 @@ class InterfaceTest(unittest.TestCase):
             for auth in ("guest","login","register"):
                 a.auth=auth;a.render()
         a.modal=None
+
+    def feedback_battle(self):
+        a=self.app;b=Battle([default_team(),default_team()],seed=7)
+        b.active_id="0:ranger";b.active["energy"]=6
+        a.screen="battle";a.size=3
+        a.room=dict(room="TEST01",players=["Alpha","Bravo"],you=0,size=3,
+                    connected=[True,True],ready=[True,True],turn_remaining=45)
+        a.state_received=time.monotonic();a.effect=None
+        return a,b
+
+    def test_selected_attack_shows_exact_hp_loss_for_all_legal_targets(self):
+        a,b=self.feedback_battle();target=b.unit("1:knight")
+        b._status(target,"vulnerable",.25,3);target["shield"]=5
+        a.state=b.snapshot(0);a.selected_skill="arrow"
+        option=next(o for o in a.state["options"] if o["skill"]=="arrow")
+        with patch.object(a,"text",wraps=a.text) as draw:
+            a.render()
+        labels=[str(call.args[0]) for call in draw.call_args_list]
+        for preview in option["previews"].values():
+            self.assertIn(f"扣血 {preview['damage']} HP",labels)
+            self.assertIn(f"傷害 {preview['total']} · 吸收 {preview['absorbed']}",labels)
+
+    def test_character_status_cards_show_damage_duration_and_vulnerability(self):
+        a,b=self.feedback_battle();target=b.unit("1:knight")
+        target["statuses"]=[dict(name="poison",power=.25,damage=6,turns=1),
+                            dict(name="poison",power=.25,damage=4,turns=3),
+                            dict(name="burn",power=.25,damage=9,turns=2),
+                            dict(name="vulnerable",power=.25,turns=3)]
+        a.state=b.snapshot(0);a.mouse=(-1,-1)
+        with patch.object(a,"text",wraps=a.text) as draw:
+            a.render()
+        labels=[str(call.args[0]) for call in draw.call_args_list]
+        self.assertEqual(labels.count("中毒 6 傷害 (3 回合)"),1)
+        self.assertIn("燃燒 9 傷害 (2 回合)",labels)
+        self.assertIn("易傷 +25% (3 回合)",labels)
+
+    def test_hover_inspector_expands_all_statuses_and_preview_details(self):
+        a,b=self.feedback_battle();target=b.unit("1:knight")
+        for name in ("poison","burn","vulnerable","attack","defense","weak","haste","slow","regen"):
+            b._status(target,name,10 if name=="regen" else .25,3)
+        a.state=b.snapshot(0);a.selected_skill="arrow";a.mouse=a.unit_rect(target).center
+        with patch.object(a,"text",wraps=a.text) as draw:
+            a.render()
+        labels=[str(call.args[0]) for call in draw.call_args_list]
+        self.assertIn("再生 回復 10 HP (3 回合)",labels)
+        self.assertTrue(any(label.startswith("本次扣血") for label in labels))
+        self.assertIs(a.hovered_unit,next(u for u in a.state["units"] if u["id"]==target["id"]))
+
+    def test_non_attack_selection_does_not_show_damage_badges(self):
+        a,b=self.feedback_battle();a.state=b.snapshot(0);a.selected_skill="wind"
+        with patch.object(a,"text",wraps=a.text) as draw:
+            a.render()
+        self.assertFalse(any(str(call.args[0]).startswith("扣血 ") for call in draw.call_args_list))
 
 
 if __name__=="__main__":unittest.main()

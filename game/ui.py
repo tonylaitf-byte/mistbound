@@ -12,7 +12,8 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame
 
 from .art import Art, diamond, emblem, mix
-from .data import HEROES, SKILLS, STATUS_NAMES, MAX_ENERGY, default_team, position_text, target_text
+from .data import HEROES, SKILLS, NEGATIVE, MAX_ENERGY, default_team, position_text, target_text
+from .status import display_statuses, status_text
 from .network import NetworkClient
 from .server import GameServer
 
@@ -72,6 +73,8 @@ class App:
         self.effect_time = 0
         self.effect = None
         self.tooltip = None
+        self.hovered_unit = None
+        self.hovered_preview = None
         self.focus = "host"
         self.fields = {"host": "127.0.0.1", "port": "8765", "username": self.username, "password": ""}
         self.auth = "guest"
@@ -471,7 +474,7 @@ class App:
             x=[510,285][pos] if own else [930,1155][pos]
         else:
             x=[534,350,166][min(pos,2)] if own else [906,1090,1274][min(pos,2)]
-        return pygame.Rect(x-79,244,158,324)
+        return pygame.Rect(x-79,244,158,359)
 
     def select_skill(self, sid):
         self.selected_skill=sid
@@ -485,6 +488,7 @@ class App:
 
     def battle(self):
         if not self.state:return
+        self.hovered_unit = self.hovered_preview = None
         self.canvas.blit(self.art.background(scene="battle"),(0,0))
         state=self.state
         active=next((u for u in state["units"] if u["id"]==state["active"]),None)
@@ -510,6 +514,7 @@ class App:
         self.text("VS",720,358,18,GOLD,center=True,serif=True)
         option=next((o for o in state["options"] if o["skill"]==self.selected_skill),None)
         targets=option["targets"] if option and not option["reason"] and mine and not self.pending else []
+        previews=option.get("previews",{}) if targets else {}
         now=time.monotonic()
         # Fallen heroes remain as unobtrusive markers, outside active slot placement.
         for owner in (state["you"],1-state["you"]):
@@ -524,35 +529,49 @@ class App:
             is_active=u["id"]==state["active"]
             valid=u["id"] in targets
             hover=rect.collidepoint(self.mouse)
+            preview=previews.get(u["id"])
             if is_active or valid:
-                pygame.draw.ellipse(self.canvas,mix(GOLD if is_active else TEAL,BG,.6),(x-67,459,134,28))
-                pygame.draw.ellipse(self.canvas,GOLD if is_active else TEAL,(x-67,459,134,28),2)
+                pygame.draw.ellipse(self.canvas,mix(GOLD if is_active else TEAL,BG,.6),(x-67,429,134,28))
+                pygame.draw.ellipse(self.canvas,GOLD if is_active else TEAL,(x-67,429,134,28),2)
             move_x=0
             if self.effect and self.effect["actor"]==u["id"] and now-self.effect_time<.45:
                 move_x=math.sin((now-self.effect_time)/.45*math.pi)*17*(1 if own else -1)
             anim="attack" if self.effect and self.effect["actor"]==u["id"] and now-self.effect_time<.45 else "idle"
-            self.art.draw_hero(self.canvas,u["hero"],x+move_x,481,242 if self.size==3 else 260,1 if own else -1,time=now,animation=anim)
+            self.art.draw_hero(self.canvas,u["hero"],x+move_x,451,212 if self.size==3 else 230,1 if own else -1,time=now,animation=anim)
             if valid:
                 diamond(self.canvas,(x,248+math.sin(now*4)*3),8,TEAL)
             elif is_active:
                 self.text("▼",x,250,16,GOLD,center=True)
-            self.panel((rect.x,481,158,82),PANEL2 if is_active else PANEL,
+            if preview:
+                self.panel((rect.x,393,158,51),(44,31,30),GOLD if hover else RED,6)
+                self.text(f"扣血 {preview['damage']} HP",x,399,19,TEXT,True,center=True)
+                self.text(f"傷害 {preview['total']} · 吸收 {preview['absorbed']}",x,426,11,GOLD,center=True)
+            self.panel((rect.x,451,158,150),PANEL2 if is_active else PANEL,
                        TEAL if valid and hover else GOLD if is_active else LINE,6)
-            self.text(HEROES[u["hero"]]["name"],x,489,17,TEXT,True,center=True)
-            hp_rect=pygame.Rect(rect.x+12,520,134,7)
+            self.text(HEROES[u["hero"]]["name"],x,459,17,TEXT,True,center=True)
+            hp_rect=pygame.Rect(rect.x+12,490,134,7)
             pygame.draw.rect(self.canvas,(44,45,46),hp_rect,border_radius=3)
-            pygame.draw.rect(self.canvas,TEAL if own else RED,(hp_rect.x,hp_rect.y,max(1,int(hp_rect.w*u["hp"]/u["max_hp"])),7),border_radius=3)
-            self.text(f"{u['hp']} / {u['max_hp']}",rect.x+12,535,11,MUTED)
-            if u["shield"]:self.text(f"盾 {u['shield']}",rect.right-12,535,11,GOLD,right=True)
-            else:self.text(f"◆ {u['energy']}",rect.right-12,535,11,TEAL,right=True)
-            for j,status in enumerate(u["statuses"][:3]):
-                col=RED if status["name"] in ("burn","poison","weak","slow","vulnerable") else TEAL
-                self.text(STATUS_NAMES[status["name"]]+str(status["turns"]),x-70+j*49,461,10,col)
+            hp_width=max(1,int(hp_rect.w*u["hp"]/u["max_hp"]))
+            pygame.draw.rect(self.canvas,TEAL if own else RED,(hp_rect.x,hp_rect.y,hp_width,7),border_radius=3)
+            if preview and preview["damage"]:
+                remaining=int(hp_rect.w*preview["remaining_hp"]/u["max_hp"])
+                pygame.draw.rect(self.canvas,GOLD,(hp_rect.x+remaining,hp_rect.y,hp_width-remaining,7))
+            self.text(f"{u['hp']} / {u['max_hp']}",rect.x+12,505,11,MUTED)
+            if u["shield"]:self.text(f"盾 {u['shield']}",rect.right-12,505,11,GOLD,right=True)
+            else:self.text(f"◆ {u['energy']}",rect.right-12,505,11,TEAL,right=True)
+            statuses=display_statuses(u["statuses"])
+            if statuses:
+                pygame.draw.line(self.canvas,LINE,(rect.x+10,526),(rect.right-10,526))
+                for j,status in enumerate(statuses[:3]):
+                    col=RED if status["name"] in NEGATIVE else TEAL
+                    self.text(status_text(status),rect.x+10,534+j*17,11,col)
+                if len(statuses)>3:self.text(f"另有 {len(statuses)-3} 種狀態 · 移入查看",rect.x+10,584,10,MUTED)
+            else:
+                self.text("無狀態效果",x,547,11,MUTED,center=True)
             if valid:self.buttons.append((rect,lambda tid=u["id"]:self.use_skill(self.selected_skill,tid)))
             if hover:
-                info=f"{HEROES[u['hero']]['name']}  |  {u['pos']+1} 號位  |  ATK {u['atk']} · DEF {u['defense']} · SPD {u['spd']}  |  能量 {u['energy']}/{MAX_ENERGY}"
-                if u["statuses"]:info+="  |  "+"、".join(STATUS_NAMES[s["name"]]+f" {s['turns']} 次" for s in u["statuses"])
-                self.tooltip=info
+                self.hovered_unit=u
+                self.hovered_preview=preview
         # Floating combat numbers from authoritative TURN_RESULT.
         if self.effect and now-self.effect_time<1.25:
             t=now-self.effect_time
@@ -573,20 +592,54 @@ class App:
         self.combat_controls(active,mine)
         self.peer_overlay()
 
+    def battle_inspector(self):
+        """Use the existing log column for readable target and status details."""
+        u=self.hovered_unit
+        if not u:
+            self.text("戰鬥紀錄",1110,633,16,GOLD,True)
+            for i,line in enumerate(self.state["log"][-6:]):
+                self.wrap(line,1110,671+i*28,270,12,MUTED,15,1)
+            return
+        self.text(HEROES[u["hero"]]["name"]+" · 狀態",1110,633,16,GOLD,True)
+        self.text(f"HP {u['hp']}/{u['max_hp']} · 護盾 {u['shield']} · 能量 {u['energy']}/{MAX_ENERGY}",1110,662,12,MUTED)
+        preview=self.hovered_preview
+        if preview:
+            self.text(f"本次扣血 {preview['damage']} HP",1110,688,21,TEXT,True)
+            self.text(f"傷害 {preview['total']} · 護盾吸收 {preview['absorbed']}",1110,721,12,GOLD)
+            self.text(f"已計防禦 {preview['defense']:g} · 易傷 +{preview['vulnerability']*100:g}%",1110,744,11,MUTED)
+            y=769
+        else:
+            self.text(f"ATK {u['atk']} · DEF {u['defense']} · SPD {u['spd']}",1110,690,12,MUTED)
+            y=723
+        statuses=display_statuses(u["statuses"])
+        # Three priority effects remain on the character card at all times.
+        # This column expands the complete list, including all other buffs.
+        if not statuses:
+            self.text("目前沒有狀態效果",1110,y,12,MUTED)
+            return
+        leading=min(19,(855-y)//len(statuses))
+        if leading<13:
+            y=737
+            leading=13
+            # The compact header leaves room for every possible status type.
+            pygame.draw.rect(self.canvas,PANEL,(1108,739,278,119))
+        for i,status in enumerate(statuses):
+            self.text(status_text(status),1110,y+i*leading,11,RED if status["name"] in NEGATIVE else TEAL)
+
     def combat_controls(self, active, mine):
         state=self.state
         self.panel((32,611,1376,257),PANEL,LINE,10)
         pygame.draw.line(self.canvas,LINE,(1086,630),(1086,849))
-        self.text("戰鬥紀錄",1110,633,16,GOLD,True)
-        for i,line in enumerate(state["log"][-6:]):
-            self.wrap(line,1110,671+i*28,270,12,MUTED,15,1)
+        self.battle_inspector()
         if not active:
             self.text("遠征已結束",75,654,28,TEXT,True)
             self.button((75,724,262,55),"查看戰果",lambda:setattr(self,"modal","result"),"gold")
             return
         h=HEROES[active["hero"]]
         self.text(h["name"],56,630,23,TEXT,True)
-        self.text("選擇技能，再點擊亮起的角色施放" if mine else "觀察戰況，準備你的下一步",258,637,14,MUTED)
+        attack_selected=any(o["skill"]==self.selected_skill and o.get("previews") for o in state["options"])
+        hint="目標上方顯示實際扣血；已計入易傷與護盾" if mine and attack_selected else "選擇技能，再點擊亮起的角色施放" if mine else "觀察戰況，準備你的下一步"
+        self.text(hint,258,637,14,MUTED)
         for i in range(MAX_ENERGY):
             diamond(self.canvas,(790+i*17,646),5,GOLD if i<active["energy"] else LINE)
         remaining=max(0,self.room["turn_remaining"]-(time.monotonic()-self.state_received))
@@ -647,7 +700,7 @@ class App:
         guides=[("01","集結與配技","兩位玩家各控制 2 或 3 名不同角色。點擊左側站位，再從六種職業選角。每名角色可從十項技能中裝備一至四項；向前、向後按鈕可調整陣容。"),
                 ("02","站位與目標","1 號位最接近敵人，2、3 號位在後。技能卡顯示可用站位與目標；攻擊前排或後排的技能只會亮起合法目標。移位能打亂陣容，倒下後隊友會自動補位。"),
                 ("03","速度與能量","每回合按 SPD 排序，同速隨機。加速與緩速會影響下個回合。能量上限為 6，每次行動開始回復 2 點。凝神休整再回復 3 點，也可用一回合調整站位並獲得 8 護盾。"),
-                ("04","狀態與勝負","護盾優先吸收攻擊；中毒與灼燒會穿透護盾，在角色行動開始時扣血。淨化可移除負面效果。擊倒敵方全隊即獲勝；60 回合後依剩餘生命比例總和判定。"),
+                ("04","狀態與勝負","選擇攻擊後，目標上方會顯示計入易傷、護盾的實際扣血。中毒與燃燒穿透護盾，狀態欄顯示每次傷害與剩餘回合。同名狀態保留最大效果與最長回合。全滅敵方即獲勝。"),
                 ("05","與朋友連線","一台電腦點「建立遠征」，朋友點「加入對戰」，輸入主機的區網 IPv4 與相同連接埠（預設 8765）。雙方選相同的 2V2 或 3V3，伺服器即會自動配對。"),
                 ("06","行動與重連","按 1–4 選技能，再點亮起的角色施放。每次行動限時 45 秒，逾時自動休整；網路中斷會自動重試，戰鬥暫停最多 30 秒，逾時判棄權。Esc 可返回或開啟離開確認。")]
         for i,(number,title,body) in enumerate(guides):
@@ -774,8 +827,8 @@ class App:
                 self.panel((346,783,1050,28),(14,23,29),LINE,4)
                 self.text(self.tooltip,871,789,12,TEXT,center=True)
             else:
-                self.panel((220,569,1000,34),(14,23,29),LINE,4)
-                self.text(self.tooltip,720,578,12,TEXT,center=True)
+                self.panel((220,874,1000,25),(14,23,29),LINE,4)
+                self.text(self.tooltip,720,879,11,TEXT,center=True)
         if self.modal:self.modal_view()
         if self.reconnecting:
             self.panel((435,90,570,62),(43,35,28),GOLD,8)

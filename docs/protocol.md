@@ -65,15 +65,35 @@
 
 | 欄位 | 意義 |
 | --- | --- |
-| units | 全部角色的伺服器權威狀態；含 id、owner、pos、hp、max_hp、atk、defense、spd、energy、shield、statuses、skills |
+| units | 全部角色的伺服器權威狀態；含 id、owner、pos、hp、max_hp、atk、defense、spd、energy、shield、statuses、skills；DOT 的 status 另含每次結算的 damage |
 | active | 當前行動角色 ID，結束時為 null |
 | queue | 本回合尚待行動的角色 ID |
 | round | 大回合數 |
 | revision | 成功行動次數／狀態修訂號 |
-| options | 收件者現在可選的技能、合法目標與不可使用原因；非其回合時為空 |
+| options | 收件者現在可選的技能、合法目標、不可使用原因，以及攻擊技能各目標的 previews；非其回合時為空 |
 | last_action | 最近的技能名稱與各目標傷害、護盾、治療，供播放特效 |
 | log | 最多 80 條紀錄 |
 | finished, winner | 是否結束，以及勝方 0／1；平手為 null |
+
+### 攻擊傷害預覽
+
+可使用的攻擊技能會在 `options[].previews` 以目標 ID 為 key 傳送結算預覽：
+
+```json
+{"skill":"arrow","targets":["1:knight"],"reason":"","previews":{"1:knight":{"total":32,"absorbed":6,"damage":26,"remaining_hp":102,"attack":33.8,"defense":9,"multiplier":1.05,"variance":0.98,"vulnerability":0.25}}}
+```
+
+數值僅為欄位示意；實際數值依當下戰況計算。`total` 為防禦、強弱化、易傷與四捨五入後的直接傷害；`absorbed` 為護盾吸收；`damage` 為不超過目標剩餘生命的實際扣血；`remaining_hp` 為此直接攻擊後的生命。其餘欄位提供有效攻擊／防禦、技能倍率、本次浮動與易傷比例。不合法、能量不足、站位不符或非攻擊技能的 `previews` 為空物件。
+
+預覽複製當下的伺服器 RNG 狀態，不推進原 RNG。單體技能的任一候選目標都使用下一次抽樣值；全體技能依實際目標結算順序各抽一次。`act()` 使用同一個 `attack_amount()` 公式與原 RNG，故同一戰況下的預覽與 `last_action.impacts` 扣血／吸收值一致；反覆讀取 snapshot、換目標或重連不會重骰。技能新施加的易傷在該次命中後生效，不回頭增加本次傷害。後續行動開始時的 DOT 另行結算。
+
+### 狀態細節與合併
+
+```json
+{"name":"poison","power":0.25,"damage":6,"turns":3}
+```
+
+`damage` 直接決定此 DOT 每次行動開始時的傷害。舊快照未帶 `damage` 時，中毒回退為 8、燃燒回退為 9。`power` 為強弱化／易傷等效果的比例，DOT 不使用此欄位當作傷害。同名狀態的 `damage`、`power`、`turns` 分別取現存最大值，作為單一效果結算並顯示；過期狀態不參與合併。弱效果不會覆蓋強效果，DOT 不重複扣血。介面使用相同的合併規則，顯示如 `中毒 6 傷害 (3 回合)`、`易傷 +25% (3 回合)`。
 
 ## 執行緒與權責
 

@@ -76,10 +76,34 @@ class NetworkTest(unittest.TestCase):
         state=sa["state"]
         owner=int(state["active"][0]);actor=(a,b)[owner]
         opt=(sa,sb)[owner]["state"]["options"][0]
+        preview=opt["previews"][opt["targets"][0]]
         actor.send("USE_SKILL",actor=state["active"],skill=opt["skill"],target=opt["targets"][0],revision=0)
         ua=a.receive("TURN_RESULT");ub=b.receive("TURN_RESULT")
         self.assertEqual(ua["state"]["units"],ub["state"]["units"])
         self.assertEqual(ua["state"]["revision"],1)
+        impact=ua["state"]["last_action"]["impacts"][0]
+        self.assertEqual(impact["damage"],preview["damage"])
+        self.assertEqual(impact["absorbed"],preview["absorbed"])
+
+    def test_modified_damage_preview_survives_tcp_round_trip(self):
+        a,b,sa,sb=self.battle();room=self.server.rooms[0]
+        owner=int(sa["state"]["active"][0]);actor=(a,b)[owner]
+        with self.server.lock:
+            combat=room.battle;target=combat.living(1-owner)[0]
+            combat._status(combat.active,"attack",.3,3)
+            combat._status(combat.active,"weak",.2,2)
+            combat._status(target,"vulnerable",.5,3)
+            target["shield"]=7;target["shield_turns"]=3
+            self.server._broadcast_room(room,"TURN_RESULT")
+        updates=[a.receive("TURN_RESULT"),b.receive("TURN_RESULT")]
+        option=next(o for o in updates[owner]["state"]["options"] if o["skill"]=="arrow")
+        preview=option["previews"][target["id"]]
+        self.assertEqual(preview["vulnerability"],.5)
+        actor.send("USE_SKILL",actor=combat.active_id,skill="arrow",target=target["id"],revision=0)
+        result=a.receive("TURN_RESULT");peer=b.receive("TURN_RESULT")
+        impact=result["state"]["last_action"]["impacts"][0]
+        self.assertEqual((impact["damage"],impact["absorbed"]),(preview["damage"],preview["absorbed"]))
+        self.assertEqual(result["state"]["units"],peer["state"]["units"])
 
     def test_illegal_turn_is_rejected(self):
         a,b,sa,sb=self.battle(2);owner=int(sa["state"]["active"][0])

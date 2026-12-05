@@ -2,6 +2,7 @@
 import copy
 import random
 from .data import HEROES, SKILLS, MAX_ENERGY, NEGATIVE, STATUS_NAMES
+from .status import dot_damage, merge_statuses
 
 
 class RuleError(ValueError):
@@ -65,7 +66,7 @@ class Battle:
 
     def stat(self, unit, stat):
         value = unit[stat]
-        for status in unit["statuses"]:
+        for status in merge_statuses(unit["statuses"]):
             name = status["name"]
             if stat == "atk" and name in ("attack", "weak"):
                 value *= 1 + status["power"] * (-1 if name == "weak" else 1)
@@ -132,10 +133,11 @@ class Battle:
             if not unit or unit["hp"] <= 0:
                 continue
             unit["energy"] = min(MAX_ENERGY, unit["energy"] + 2)
+            unit["statuses"] = merge_statuses(unit["statuses"])
             for status in list(unit["statuses"]):
                 if status["name"] in ("poison", "burn"):
-                    amount = 8 if status["name"] == "poison" else 9
-                    loss, _ = self._damage(unit, amount, bypass_shield=True)
+                    amount = dot_damage(status)
+                    loss, _ = self._damage(unit, amount, bypass_shield=True) if amount else (0, 0)
                     self._write(f"{self._label(unit)} 受到{STATUS_NAMES[status['name']]} {loss} 點傷害。")
                 elif status["name"] == "regen":
                     unit["hp"] = min(unit["max_hp"], unit["hp"] + int(status["power"]))
@@ -172,12 +174,49 @@ class Battle:
         if self.finished or not self.active or self.active["owner"] != owner:
             return []
         u = self.active
-        return [dict(skill=s, targets=self.targets(u, SKILLS[u["hero"]][s]),
-                     reason=self.available(u, SKILLS[u["hero"]][s])) for s in u["skills"]]
+        options = []
+        for sid in u["skills"]:
+            spec = SKILLS[u["hero"]][sid]
+            targets = self.targets(u, spec)
+            reason = self.available(u, spec)
+            previews = self.attack_previews(u, spec, targets) if not reason and spec["kind"] == "attack" else {}
+            options.append(dict(skill=sid, targets=targets, reason=reason, previews=previews))
+        return options
 
-    def _status(self, target, name, power, duration):
-        target["statuses"] = [s for s in target["statuses"] if s["name"] != name]
-        target["statuses"].append(dict(name=name, power=power, turns=duration))
+    def attack_amount(self, actor, target, spec, variance):
+        """One formula for both authoritative previews and actual direct hits."""
+        attack = self.stat(actor, "atk")
+        defense = 0 if spec["effect"] == "pierce" else self.stat(target, "defense")
+        vulnerability = max((s["power"] for s in merge_statuses(target["statuses"])
+                             if s["name"] == "vulnerable"), default=0)
+        amount = int(round(max(3, (attack * spec["power"] * variance - defense) * (1 + vulnerability))))
+        return dict(total=amount, attack=attack, defense=defense, multiplier=spec["power"],
+                    variance=variance, vulnerability=vulnerability)
+
+    def attack_previews(self, actor, spec, targets):
+        # Reading a preview must never advance combat RNG. A single-target cast
+        # uses the first draw for whichever enemy is chosen; an AoE uses one draw
+        # per enemy in exactly the same order as act(). Repeated snapshots and
+        # reconnects therefore keep the same values until the state changes.
+        preview_rng = random.Random()
+        preview_rng.setstate(self.rng.getstate())
+        first_roll = preview_rng.uniform(.95, 1.05)
+        previews = {}
+        for index, tid in enumerate(targets):
+            roll = preview_rng.uniform(.95, 1.05) if index and spec["target"].endswith("all") else first_roll
+            target = self.unit(tid)
+            preview = self.attack_amount(actor, target, spec, roll)
+            absorbed = min(target["shield"], preview["total"])
+            damage = min(target["hp"], preview["total"] - absorbed)
+            preview.update(absorbed=absorbed, damage=damage, remaining_hp=target["hp"] - damage)
+            previews[tid] = preview
+        return previews
+
+    def _status(self, target, name, power, duration, damage=None):
+        status = dict(name=name, power=power, turns=duration)
+        if damage is not None:
+            status["damage"] = damage
+        target["statuses"] = merge_statuses([*target["statuses"], status])
 
     def _move(self, target, delta):
         group = self.living(target["owner"])
@@ -241,12 +280,8 @@ class Battle:
                 impact = dict(target=tid, damage=0, heal=0, shield=0, absorbed=0)
                 kind, power = spec["kind"], spec["power"]
                 if kind == "attack":
-                    raw = self.stat(actor, "atk") * power * self.rng.uniform(.95, 1.05)
-                    if spec["effect"] != "pierce":
-                        raw -= self.stat(target, "defense")
-                    if any(s["name"] == "vulnerable" for s in target["statuses"]):
-                        raw *= 1.25
-                    loss, absorbed = self._damage(target, max(3, raw))
+                    hit = self.attack_amount(actor, target, spec, self.rng.uniform(.95, 1.05))
+                    loss, absorbed = self._damage(target, hit["total"])
                     impact.update(damage=loss, absorbed=absorbed)
                     self._write(f"{self._label(target)} 受到 {loss} 傷害" + (f"（護盾吸收 {absorbed}）" if absorbed else "") + "。")
                     if spec["effect"] == "lifesteal":
@@ -269,7 +304,7 @@ class Battle:
                     if effect and effect not in ("pierce", "lifesteal"):
                         effect_power = power if kind in ("buff", "debuff") else .25
                         duration = spec["duration"] + (1 if target is actor else 0)
-                        self._status(target, effect, effect_power, duration)
+                        self._status(target, effect, effect_power, duration, damage=spec.get("dot_damage"))
                     if spec["move"]:
                         self._move(target, spec["move"])
                 action["impacts"].append(impact)

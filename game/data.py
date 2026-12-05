@@ -3,13 +3,15 @@
 MAX_ENERGY = 6
 TURN_SECONDS = 45
 RECONNECT_SECONDS = 30
+DOT_DAMAGE = {"poison": 8, "burn": 9}
 
 
 def skill(key, name, kind, power, cost=2, positions=(0, 1, 2), target="enemy_any",
-          effect=None, duration=2, move=0, description=""):
+          effect=None, duration=2, move=0, description="", dot_damage=None):
     return dict(id=key, name=name, kind=kind, power=power, cost=cost,
                 positions=list(positions), target=target, effect=effect,
-                duration=duration, move=move, description=description)
+                duration=duration, move=move, description=description,
+                dot_damage=DOT_DAMAGE.get(effect) if dot_damage is None else dot_damage)
 
 
 HEROES = {
@@ -101,7 +103,7 @@ HEROES = {
 
 SKILLS = {hero: {s["id"]: s for s in data["skills"]} for hero, data in HEROES.items()}
 NEGATIVE = {"poison", "burn", "slow", "weak", "vulnerable"}
-STATUS_NAMES = {"poison": "中毒", "burn": "灼燒", "slow": "緩速", "weak": "虛弱",
+STATUS_NAMES = {"poison": "中毒", "burn": "燃燒", "slow": "緩速", "weak": "虛弱",
                 "vulnerable": "易傷", "attack": "強攻", "defense": "堅守",
                 "haste": "加速", "regen": "再生"}
 DEFAULT_TEAM = ["knight", "ranger", "priest"]
